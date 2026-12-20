@@ -140,16 +140,41 @@ let shopTab = "sell";
 let goblinReady = false;
 const MOB_CAP = 4;
 let mobRespawnTimer = 0;
+let bossSpawned = false;
+let bossSlimeKingSpawned = false;
+let bossGoblinKingSpawned = false;
+let bossSpawnCooldown = 0;
 
-let camera = { x: 0, y: 0 };
+let screenFlash = 0; // 0-1 alpha for hit flash
+
+let camera = { x: 0, y: 0, shake: 0 };
+let rain = [];
+for (let i = 0; i < 100; i++) {
+    rain.push({ x: Math.random() * 600, y: Math.random() * 600, speed: 400 + Math.random() * 200 });
+}
 let trees = [],
     bushes = [],
     mobs = [],
     rocks = [],
     crystalNodes = [];
+let structures = []; // placed buildings/walls: {x, y, w, h, type, hp}
 
 const keys = {};
 const animations = { down: 0, left: 1, right: 2, up: 3 };
+
+let buildMode = false;
+let buildPreviewType = "wall";
+const BUILD_COSTS = {
+    wall: { wood: 5, stone: 0, crystals: 0 },
+    stoneWall: { wood: 0, stone: 8, crystals: 0 },
+    campfire: { wood: 10, stone: 3, crystals: 0 },
+};
+const BUILD_HP = { wall: 25, stoneWall: 50, campfire: 100 };
+
+const CRAFT_RECIPES = {
+    arrows: { id: "arrows", label: "Craft Arrows (×5)", cost: { wood: 2, gel: 1 }, reward: () => { player.bowAmmo += 5; } },
+    healthPotion: { id: "healthPotion", label: "Health Potion (+25 HP)", cost: { gel: 2, wood: 1 }, reward: () => { player.hp = Math.min(player.hp + 25, player.maxHp); showNotif("+25 HP!", "#ef5350", 2); } },
+};
 
 let inventory = [
     { id: "axe" },
@@ -212,6 +237,7 @@ function getSaveData() {
         inventory: inventory.map((it) => (it ? { id: it.id } : null)),
         selectedSlot,
         camera: { x: camera.x, y: camera.y },
+        structures: structures.map((s) => ({ ...s })),
         playerName,
         worldTime,
     };
@@ -228,6 +254,7 @@ function applySaveData(data) {
         camera.x = data.camera.x;
         camera.y = data.camera.y;
     }
+    if (data.structures) structures = data.structures.map((s) => ({ ...s }));
     if (data.playerName !== undefined) playerName = data.playerName;
     if (data.worldTime !== undefined) worldTime = data.worldTime;
 }
@@ -438,6 +465,30 @@ const QUESTS = [
 ];
 
 // ─── 6. HELPERS ──────────────────────────────────────────────────────────────
+function triggerShake(amt) {
+    camera.shake = Math.max(camera.shake, amt);
+}
+
+function updateRain(dt) {
+    rain.forEach(r => {
+        r.y += r.speed * dt;
+        r.x += 100 * dt;
+        if (r.y > 600) { r.y = -20; r.x = Math.random() * 600; }
+        if (r.x > 600) { r.x = -20; }
+    });
+}
+
+function drawRain() {
+    ctx.strokeStyle = "rgba(174, 194, 224, 0.5)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    rain.forEach(r => {
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x + 2, r.y + 10);
+    });
+    ctx.stroke();
+}
+
 function showNotif(text, color, duration) {
     notifText = text;
     notifColor = color || "#ffffff";
@@ -450,6 +501,7 @@ function initWorld(seed) {
     mobs = [];
     rocks = [];
     crystalNodes = [];
+    structures = [];
     showShop = false;
     showQuestGiver = false;
     showInventory = false;
@@ -457,6 +509,12 @@ function initWorld(seed) {
     const rnd = () => {
         s = (s * 9301 + 49297) % 233280;
         return s / 233280;
+    };
+    const biomeColors = {
+        forest: "#1b5e20",
+        desert: "#bf360c",
+        snow: "#0d47a1",
+        grass: "#2e7d32",
     };
     for (let x = -2000; x < 2000; x += 250) {
         for (let y = -2000; y < 2000; y += 250) {
@@ -506,6 +564,9 @@ function spawnSlime(x, y) {
         state: "WANDER",
         timer: 0,
         shake: 0,
+        vx: 0,
+        vy: 0,
+        knockback: 0,
     });
 }
 
@@ -523,7 +584,48 @@ function spawnGoblin(x, y) {
         state: "WANDER",
         timer: 0,
         shake: 0,
+        vx: 0,
+        vy: 0,
+        knockback: 0,
     });
+}
+
+function spawnBoss(type, x, y) {
+    if (type === "slime_king") {
+        mobs.push({
+            x, y,
+            hp: 80, maxHp: 80,
+            type: "slime_king",
+            dir: "down",
+            targetX: x, targetY: y,
+            state: "WANDER",
+            timer: 0,
+            shake: 0,
+            vx: 0, vy: 0, knockback: 0,
+            attackTimer: 0,
+            attackState: "IDLE", // IDLE, CHARGING, JUMPING, SLAM
+            jumpStart: { x, y },
+            jumpTarget: { x, y },
+            slimeSpawnTimer: 0,
+        });
+    } else if (type === "goblin_king") {
+        mobs.push({
+            x, y,
+            hp: 60, maxHp: 60,
+            type: "goblin_king",
+            dir: "down",
+            targetX: x, targetY: y,
+            state: "WANDER",
+            timer: 0,
+            shake: 0,
+            vx: 0, vy: 0, knockback: 0,
+            attackTimer: 0,
+            attackState: "IDLE", // IDLE, CHARGE, DASH
+            dashDir: { x: 0, y: 0 },
+            dashTimer: 0,
+            rage: false,
+        });
+    }
 }
 
 function gainXP(amount) {
@@ -650,6 +752,8 @@ function checkCollision(nx, ny) {
         if (r.hp > 0 && Math.hypot(nx - r.x, ny - r.y) < 45) return true;
     for (let c of crystalNodes)
         if (c.hp > 0 && Math.hypot(nx - c.x, ny - c.y) < 45) return true;
+    for (let s of structures)
+        if (s.hp > 0 && Math.hypot(nx - s.x, ny - s.y) < (s.w + s.h) / 2 + 10) return true;
     if (Math.hypot(nx - questGiverPos.x, ny - questGiverPos.y) < 60)
         return true;
     if (
@@ -1068,6 +1172,18 @@ function animate(currentTime) {
                 if (player.swingTimer <= 0) player.isSwinging = false;
             }
             if (player.invuln > 0) player.invuln -= dt;
+            // ── PLAYER KNOCKBACK ──
+            if (player.knockback > 0) {
+                let nX = camera.x + player.vx * dt;
+                let nY = camera.y + player.vy * dt;
+                if (!checkCollision(nX, camera.y)) camera.x = nX;
+                if (!checkCollision(camera.x, nY)) camera.y = nY;
+                player.knockback -= dt;
+                if (player.knockback < 0) player.knockback = 0;
+            } else {
+                player.vx = 0;
+                player.vy = 0;
+            }
             if (pendingTeleport) { applyTeleport(pendingTeleport); pendingTeleport = null; }
             if (notifTimer > 0) notifTimer -= dt;
             if (speedBoostTimer > 0) {
@@ -1091,6 +1207,33 @@ function animate(currentTime) {
                 }
             } else {
                 mobRespawnTimer = 5;
+            }
+
+            // Boss spawning: spawn a boss at kill milestones
+            if (!bossSpawned) {
+                let nextBossKills = 0;
+                if (!bossSlimeKingSpawned && player.kills >= 5) {
+                    nextBossKills = 5;
+                    spawnBoss("slime_king", camera.x + 300, camera.y);
+                    bossSlimeKingSpawned = true;
+                    bossSpawned = true;
+                    showNotif("BOSS: Slime King approaches!", "#e53935", 6);
+                } else if (!bossGoblinKingSpawned && player.kills >= 15) {
+                    nextBossKills = 15;
+                    spawnBoss("goblin_king", camera.x + 300, camera.y);
+                    bossGoblinKingSpawned = true;
+                    bossSpawned = true;
+                    showNotif("BOSS: Goblin King approaches!", "#e53935", 6);
+                }
+                if (nextBossKills > 0) {
+                    bossSpawnCooldown = 30; // seconds before next boss can spawn
+                }
+            }
+            if (bossSpawnCooldown > 0) {
+                bossSpawnCooldown -= dt;
+                if (bossSpawnCooldown <= 0) {
+                    bossSpawned = false; // allow next boss
+                }
             }
 
             worldTime = (worldTime + dt / 300) % 1;
@@ -1152,31 +1295,134 @@ function animate(currentTime) {
                     (m.state === "CHASE" ? chaseSpeed : wanderSpeed) * dt;
                 let tx = m.state === "CHASE" ? camera.x : m.targetX;
                 let ty = m.state === "CHASE" ? camera.y : m.targetY;
-                if (Math.hypot(tx - m.x, ty - m.y) > 5) {
-                    let angle = Math.atan2(ty - m.y, tx - m.x);
-                    m.x += Math.cos(angle) * speed;
-                    m.y += Math.sin(angle) * speed;
-                    m.dir =
-                        Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))
-                            ? Math.cos(angle) > 0
-                                ? "right"
-                                : "left"
-                            : Math.sin(angle) > 0
-                              ? "down"
-                              : "up";
-                } else if (m.state === "WANDER") {
-                    m.targetX = m.x + (Math.random() - 0.5) * 200;
-                    m.targetY = m.y + (Math.random() - 0.5) * 200;
-                }
                 let dmg = m.type === "goblin" ? 15 : 10;
                 if (distToPlayer < 40 && player.invuln <= 0) {
                     player.hp -= dmg;
                     player.invuln = 1.0;
+                    triggerShake(8);
+                    screenFlash = 0.6;
                     if (player.hp <= 0) {
                         player.hp = 0;
                         gameState = "DEATH";
                         saveGame();
                         return;
+                    }
+                }
+
+                // ── BOSS BEHAVIOR ──
+                if (m.type === "slime_king") {
+                    m.attackTimer -= dt;
+                    m.slimeSpawnTimer -= dt;
+                    if (m.slimeSpawnTimer <= 0 && mobs.length < MOB_CAP + 6) {
+                        m.slimeSpawnTimer = 4 + Math.random() * 4;
+                        const ang = Math.random() * Math.PI * 2;
+                        spawnSlime(m.x + Math.cos(ang) * 60, m.y + Math.sin(ang) * 60);
+                    }
+                    if (m.attackState === "IDLE" && m.attackTimer <= 0) {
+                        m.attackState = "CHARGING";
+                        m.attackTimer = 1.2;
+                        m.vx = m.vy = 0;
+                    } else if (m.attackState === "CHARGING" && m.attackTimer <= 0) {
+                        m.attackState = "JUMPING";
+                        m.attackTimer = 0.9;
+                        m.jumpStart = { x: m.x, y: m.y };
+                        m.jumpTarget = { x: camera.x, y: camera.y };
+                    } else if (m.attackState === "JUMPING") {
+                        const prog = 1 - m.attackTimer / 0.9;
+                        m.x = m.jumpStart.x + (m.jumpTarget.x - m.jumpStart.x) * prog;
+                        m.y = m.jumpStart.y + (m.jumpTarget.y - m.jumpStart.y) * prog;
+                        m.attackTimer -= dt;
+                        if (m.attackTimer <= 0) {
+                            m.attackState = "SLAM";
+                            m.attackTimer = 0.25;
+                            // Slam damage + knockback to player
+                            if (distToPlayer < 70 && player.invuln <= 0) {
+                                player.hp -= 25;
+                                player.invuln = 1.2;
+                                triggerShake(18);
+                                screenFlash = 0.8;
+                                const ang = Math.atan2(camera.y - m.y, camera.x - m.x);
+                                player.vx = Math.cos(ang) * 220;
+                                player.vy = Math.sin(ang) * 220;
+                                player.knockback = 0.4;
+                                if (player.hp <= 0) {
+                                    player.hp = 0;
+                                    gameState = "DEATH";
+                                    saveGame();
+                                    return;
+                                }
+                            }
+                            // Spawn shockwave particles
+                            spawnParticles(m.x, m.y, "#00e5ff", 20);
+                        } else {
+                            m.attackTimer -= dt;
+                        }
+                    } else if (m.attackState === "SLAM" && m.attackTimer <= 0) {
+                        m.attackState = "IDLE";
+                        m.attackTimer = 2 + Math.random() * 2;
+                    }
+                } else if (m.type === "goblin_king") {
+                    m.attackTimer -= dt;
+                    if (m.hp < m.maxHp * 0.5) m.rage = true;
+                    if (m.attackState === "IDLE" && m.attackTimer <= 0) {
+                        m.attackState = "CHARGE";
+                        m.attackTimer = 0.6;
+                        const ang = Math.atan2(camera.y - m.y, camera.x - m.x);
+                        m.dashDir = { x: Math.cos(ang), y: Math.sin(ang) };
+                    } else if (m.attackState === "CHARGE") {
+                        m.attackTimer -= dt;
+                        m.x += m.dashDir.x * 260 * dt;
+                        m.y += m.dashDir.y * 260 * dt;
+                        if (m.attackTimer <= 0) {
+                            m.attackState = "DASH";
+                            m.attackTimer = 0.35;
+                        }
+                    } else if (m.attackState === "DASH") {
+                        m.x += m.dashDir.x * 420 * dt;
+                        m.y += m.dashDir.y * 420 * dt;
+                        m.attackTimer -= dt;
+                        if (Math.hypot(m.x - camera.x, m.y - camera.y) < 45 && player.invuln <= 0) {
+                            player.hp -= 18;
+                            player.invuln = 1.0;
+                            triggerShake(10);
+                            screenFlash = 0.7;
+                            const ang = Math.atan2(camera.y - m.y, camera.x - m.x);
+                            player.vx = Math.cos(ang) * 180;
+                            player.vy = Math.sin(ang) * 180;
+                            player.knockback = 0.35;
+                            if (player.hp <= 0) {
+                                player.hp = 0;
+                                gameState = "DEATH";
+                                saveGame();
+                                return;
+                            }
+                        }
+                        if (m.attackTimer <= 0) {
+                            m.attackState = "IDLE";
+                            m.attackTimer = 1.5 + Math.random() * 1.5;
+                        }
+                    }
+                }
+
+                // ── KNOCKBACK INTEGRATION ──
+                if (m.knockback > 0) {
+                    m.x += m.vx * dt;
+                    m.y += m.vy * dt;
+                    m.knockback -= dt;
+                    if (m.knockback < 0) m.knockback = 0;
+                } else if (m.attackState === "IDLE" || !m.attackState) {
+                    let tx = m.state === "CHASE" ? camera.x : m.targetX;
+                    let ty = m.state === "CHASE" ? camera.y : m.targetY;
+                    if (Math.hypot(tx - m.x, ty - m.y) > 5) {
+                        let angle = Math.atan2(ty - m.y, tx - m.x);
+                        m.x += Math.cos(angle) * speed;
+                        m.y += Math.sin(angle) * speed;
+                        m.dir = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))
+                            ? Math.cos(angle) > 0 ? "right" : "left"
+                            : Math.sin(angle) > 0 ? "down" : "up";
+                    } else if (m.state === "WANDER") {
+                        m.targetX = m.x + (Math.random() - 0.5) * 200;
+                        m.targetY = m.y + (Math.random() - 0.5) * 200;
                     }
                 }
             });
@@ -1210,7 +1456,18 @@ function animate(currentTime) {
         ctx.translate(-camera.x + 300, -camera.y + 300);
 
         if (grassPattern) {
+            const dist = Math.hypot(camera.x, camera.y);
+            let biomeColor = "#2e7d32";
+            if (dist > 800 && dist < 1800) biomeColor = "#bf360c";
+            else if (dist > 1800) biomeColor = "#0d47a1";
+            ctx.fillStyle = biomeColor;
+            ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
+            ctx.globalAlpha = 0.4;
             ctx.fillStyle = grassPattern;
+            ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
+            ctx.globalAlpha = 1;
+        } else {
+            ctx.fillStyle = "#2e7d32";
             ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
         }
         ctx.drawImage(
@@ -1271,6 +1528,10 @@ function animate(currentTime) {
             }
             if (c.shake > 0) c.shake -= dt * 40;
             drawList.push({ ...c, type: "crystal_node" });
+        });
+        structures.forEach((s) => {
+            if (s.hp <= 0) return; // destroyed
+            drawList.push({ ...s, type: "structure" });
         });
         mobs.forEach((m) => {
             if (m.shake > 0) m.shake -= dt * 40;
@@ -1348,6 +1609,30 @@ function animate(currentTime) {
                     ctx.fillRect(obj.x - 20, obj.y - 44, 40, 5);
                     ctx.fillStyle = "#e53935";
                     ctx.fillRect(obj.x - 20, obj.y - 44, (obj.hp / obj.maxHp) * 40, 5);
+                }
+            } else if (obj.type === "structure") {
+                const st = obj.type;
+                let sx = obj.shake > 0 ? Math.sin(gameFrame * 0.8) * 4 : 0;
+                ctx.fillStyle =
+                    st === "stoneWall" ? "#78909c" :
+                    st === "campfire" ? "#ff8a65" : "#8d6e63";
+                ctx.fillRect(obj.x - obj.w / 2 + sx, obj.y - obj.h / 2, obj.w, obj.h);
+                ctx.strokeStyle = "rgba(255,255,255,0.6)";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(obj.x - obj.w / 2 + sx, obj.y - obj.h / 2, obj.w, obj.h);
+                if (st === "campfire") {
+                    let flame = Math.sin(gameFrame * 0.15) * 2;
+                    ctx.fillStyle = "#ffeb3b";
+                    ctx.beginPath();
+                    ctx.arc(obj.x + sx, obj.y - obj.h / 2 - 6 + flame, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                // structure health bar
+                if (obj.hp < obj.maxHp) {
+                    ctx.fillStyle = "#333";
+                    ctx.fillRect(obj.x - obj.w / 2 + sx, obj.y - obj.h / 2 - 8, obj.w, 5);
+                    ctx.fillStyle = "#e53935";
+                    ctx.fillRect(obj.x - obj.w / 2 + sx, obj.y - obj.h / 2 - 8, (obj.hp / obj.maxHp) * obj.w, 5);
                 }
             } else if (obj.type === "player" || obj.type === "other") {
                 let grid = images.sprite.width / 4;
@@ -1437,6 +1722,14 @@ function animate(currentTime) {
             ctx.fillRect(0, 0, 600, 600);
         }
 
+        // Screen flash for hits
+        if (screenFlash > 0) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${screenFlash})`;
+            ctx.fillRect(0, 0, 600, 600);
+            screenFlash -= dt * 6;
+            if (screenFlash < 0) screenFlash = 0;
+        }
+
         // ── HUD ─────────────────────────────────────────────────────────────
         // HP bar
         ctx.fillStyle = "#111";
@@ -1494,6 +1787,14 @@ function animate(currentTime) {
                 22,
                 86,
             );
+        }
+
+        // Build mode indicator
+        if (buildMode) {
+            ctx.fillStyle = "#4caf50";
+            ctx.font = "bold 12px Arial";
+            ctx.textAlign = "left";
+            ctx.fillText("BUILD MODE: " + buildPreviewType.toUpperCase(), 22, 102);
         }
 
         // Day/Night time indicator
@@ -1766,6 +2067,51 @@ window.addEventListener("keydown", (e) => {
         return;
     }
 
+    // Build mode toggle (B)
+    if (e.code === "KeyB" && !showShop && !showQuestGiver && !showInventory) {
+        buildMode = !buildMode;
+        showNotif(
+            buildMode ? "Build Mode ON — click to place wall" : "Build Mode OFF",
+            "#ffd54f",
+            2,
+        );
+        return;
+    }
+
+    // Craft mode (C) — quick craft from recipes
+    if (e.code === "KeyC" && !showShop && !showQuestGiver && !showInventory) {
+        let crafted = false;
+        Object.values(CRAFT_RECIPES).forEach((rec) => {
+            if (crafted) return;
+            let ok = true;
+            Object.entries(rec.cost).forEach(([res, amt]) => {
+                const cur =
+                    res === "wood"
+                        ? player.wood
+                        : res === "gel"
+                          ? player.gel
+                          : res === "stone"
+                            ? player.stone
+                            : res === "crystals"
+                              ? player.crystals
+                              : 0;
+                if (cur < amt) ok = false;
+            });
+            if (!ok) return;
+            Object.entries(rec.cost).forEach(([res, amt]) => {
+                if (res === "wood") player.wood -= amt;
+                else if (res === "gel") player.gel -= amt;
+                else if (res === "stone") player.stone -= amt;
+                else if (res === "crystals") player.crystals -= amt;
+            });
+            rec.reward();
+            crafted = true;
+            showNotif(rec.label + " crafted!", "#4caf50", 2);
+        });
+        if (!crafted) showNotif("Nothing craftable right now.", "#ef9a9a", 2);
+        return;
+    }
+
     if (["1", "2", "3", "4", "5"].includes(e.key)) {
         selectedSlot = parseInt(e.key) - 1;
         return;
@@ -1827,6 +2173,19 @@ window.addEventListener("keydown", (e) => {
                             player.totalStone += stoneAmt;
                             spawnParticles(m.x, m.y, "#4caf50", 10);
                             gainXP(35);
+                        } else if (m.type === "slime_king") {
+                            let sAmt = 6 + Math.floor(Math.random() * 6);
+                            player.gel += sAmt; player.totalGel += sAmt;
+                            player.stone += 4; player.totalStone += 4;
+                            spawnParticles(m.x, m.y, "#4dd0e1", 16);
+                            gainXP(100);
+                            showNotif("Slime King defeated! +Gel +Stone", "#4dd0e1", 4);
+                        } else if (m.type === "goblin_king") {
+                            player.stone += 8; player.totalStone += 8;
+                            player.crystals += 3; player.totalCrystals += 3;
+                            spawnParticles(m.x, m.y, "#4caf50", 16);
+                            gainXP(120);
+                            showNotif("Goblin King defeated! +Stone +Crystals", "#4caf50", 4);
                         } else {
                             player.gel++;
                             player.totalGel++;
@@ -1835,6 +2194,7 @@ window.addEventListener("keydown", (e) => {
                         }
                         player.kills++;
                         mobs.splice(idx, 1);
+                        QUESTS.forEach(q => { if (!completedQuests.includes(q.id) && q.check(player) && notifTimer <= 0) showNotif(q.name, "#ce93d8", 4); });
                     } else {
                         let hitColor =
                             m.type === "goblin" ? "#4caf50" : "#4dd0e1";
@@ -1875,6 +2235,30 @@ window.addEventListener("keydown", (e) => {
                         player.crystals += amt;
                         player.totalCrystals += amt;
                         gainXP(10);
+                    }
+                }
+            });
+            structures.forEach((s) => {
+                if (
+                    s.hp > 0 &&
+                    Math.hypot(camera.x - s.x, camera.y - s.y) < swingRange + 40
+                ) {
+                    s.hp--;
+                    s.shake = 10;
+                    spawnParticles(
+                        s.x + s.w / 2,
+                        s.y + s.h / 2,
+                        s.type === "campfire" ? "#ff8a65" : "#bcaaa4",
+                        6
+                    );
+                    if (s.hp <= 0) {
+                        spawnParticles(
+                            s.x + s.w / 2,
+                            s.y + s.h / 2,
+                            "#9e9e9e",
+                            12
+                        );
+                        showNotif("Structure destroyed!", "#ff8a65", 2);
                     }
                 }
             });
@@ -2036,6 +2420,46 @@ canvas.addEventListener("mousedown", (e) => {
 
     if (showInventory) {
         showInventory = false;
+        return;
+    }
+
+    // ── BUILD PLACEMENT ───────────────────────────────────────────────────────
+    if (buildMode && gameState === "GAME") {
+        const wx = camera.x + (mx - 300);
+        const wy = camera.y + (my - 300);
+        const cost = BUILD_COSTS[buildPreviewType];
+        if (
+            cost &&
+            player.wood >= cost.wood &&
+            player.stone >= cost.stone &&
+            player.crystals >= cost.crystals
+        ) {
+            // Don't place on top of existing structures or near player
+            const tooClose = structures.some(
+                (s) => Math.hypot(s.x - wx, s.y - wy) < 40,
+            );
+            if (tooClose) {
+                showNotif("Too close to another structure.", "#ef9a9a", 2);
+            } else {
+                player.wood -= cost.wood;
+                player.stone -= cost.stone;
+                player.crystals -= cost.crystals;
+                structures.push({
+                    x: wx,
+                    y: wy,
+                    w: buildPreviewType === "campfire" ? 30 : 40,
+                    h: buildPreviewType === "campfire" ? 30 : 40,
+                    type: buildPreviewType,
+                    hp: BUILD_HP[buildPreviewType],
+                    maxHp: BUILD_HP[buildPreviewType],
+                    shake: 0,
+                });
+                spawnParticles(wx, wy, "#ffd54f", 12);
+                showNotif(buildPreviewType + " placed!", "#4caf50", 2);
+            }
+        } else {
+            showNotif("Not enough resources for " + buildPreviewType, "#ef9a9a", 2);
+        }
         return;
     }
 
