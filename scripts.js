@@ -114,8 +114,40 @@ const assetPaths = {
     gel: "images/slime_gel.png",
 };
 const images = {};
+// ── BIOME SYSTEM ───────────────────────────────────────────────────────────────
+// Deterministic, coordinate-based biome lookup. Every biome has a distinct
+// floor color, resource palette, and enemy mix so exploration feels varied.
+const BIOMES = {
+    grass: { color: "#2e7d32", floorPattern: null },
+    forest: { color: "#1b5e20", floorPattern: null },
+    desert: { color: "#bf360c", floorPattern: null },
+    snow: { color: "#0d47a1", floorPattern: null },
+};
+
+function getBiome(x, y) {
+    // Deterministic pseudo-random per 500x500 tile
+    const tx = Math.floor(x / 500);
+    const ty = Math.floor(y / 500);
+    let seed = tx * 9301 + ty * 49297;
+    seed = (seed * 9301 + 49297) % 233280;
+    const r = seed / 233280;
+    if (r < 0.45) return "grass";
+    if (r < 0.75) return "forest";
+    if (r < 0.90) return "desert";
+    return "snow";
+}
+
+function hexToRgb(hex) {
+    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+    return result
+        ? parseInt(result[1], 16) + "," + parseInt(result[2], 16) + "," + parseInt(result[3], 16)
+        : "0,0,0";
+}
+
 let grassPattern = null;
-let assetsLoaded = 0;
+let forestPattern = null;
+let desertPattern = null;
+let snowPattern = null;
 
 // ─── 4. STATE ────────────────────────────────────────────────────────────────
 let gameState = "MENU";
@@ -188,15 +220,15 @@ let selectedSlot = 0;
 let player = {
     direction: "down",
     isMoving: false,
-    baseSpeed: 250,
-    hp: 100,
-    maxHp: 100,
-    wood: 0,
-    money: 0,
-    leaves: 0,
-    gel: 0,
-    stone: 0,
-    crystals: 0,
+    baseSpeed: 350,
+    hp: 150,
+    maxHp: 150,
+    wood: 20,
+    money: 100,
+    leaves: 10,
+    gel: 10,
+    stone: 10,
+    crystals: 5,
     totalWood: 0,
     totalLeaves: 0,
     totalGel: 0,
@@ -510,36 +542,58 @@ function initWorld(seed) {
         s = (s * 9301 + 49297) % 233280;
         return s / 233280;
     };
-    const biomeColors = {
-        forest: "#1b5e20",
-        desert: "#bf360c",
-        snow: "#0d47a1",
-        grass: "#2e7d32",
-    };
     for (let x = -2000; x < 2000; x += 250) {
         for (let y = -2000; y < 2000; y += 250) {
             if (Math.hypot(x, y) > 400) {
-                let r = rnd();
-                if (r > 0.82)
-                    trees.push({ x, y, wood: 5, shake: 0, respawn: 0 });
-                else if (r > 0.65)
-                    bushes.push({ x, y, health: 3, shake: 0, respawn: 0 });
-                else if (r > 0.60) spawnSlime(x, y);
-                else if (r > 0.53) spawnGoblin(x, y);
-                else if (r > 0.42)
-                    rocks.push({ x, y, hp: 8, maxHp: 8, shake: 0, respawn: 0 });
-                else if (r > 0.415)
-                    crystalNodes.push({
-                        x,
-                        y,
-                        hp: 15,
-                        maxHp: 15,
-                        shake: 0,
-                        respawn: 0,
-                    });
+                const biome = getBiome(x, y);
+                const isCentral = Math.hypot(x, y) < 400;
+                if (!isCentral) {
+                    if (biome === "grass") {
+                        if (rnd() > 0.82) trees.push({ x, y, wood: 5, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.65) bushes.push({ x, y, health: 3, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.60) spawnSlime(x, y);
+                        else if (rnd() > 0.53) spawnGoblin(x, y);
+                        else if (rnd() > 0.42) rocks.push({ x, y, hp: 8, maxHp: 8, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.415) crystalNodes.push({
+                            x, y,
+                            hp: 15, maxHp: 15,
+                            shake: 0, respawn: 0,
+                        });
+                    } else if (biome === "forest") {
+                        if (rnd() > 0.75) trees.push({ x, y, wood: 5, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.50) bushes.push({ x, y, health: 3, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.35) spawnSlime(x, y);
+                        else if (rnd() > 0.20) spawnGoblin(x, y);
+                        else if (rnd() > 0.10) rocks.push({ x, y, hp: 8, maxHp: 8, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.05) crystalNodes.push({
+                            x, y, hp: 15, maxHp: 15, shake: 0, respawn: 0,
+                        });
+                    } else if (biome === "desert") {
+                        if (rnd() > 0.80) trees.push({ x, y, wood: 5, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.55) bushes.push({ x, y, health: 3, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.30) spawnSlime(x, y);
+                        else if (rnd() > 0.15) spawnGoblin(x, y);
+                        else if (rnd() > 0.08) rocks.push({ x, y, hp: 8, maxHp: 8, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.03) crystalNodes.push({
+                            x, y, hp: 15, maxHp: 15, shake: 0, respawn: 0,
+                        });
+                    } else if (biome === "snow") {
+                        if (rnd() > 0.85) trees.push({ x, y, wood: 5, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.60) bushes.push({ x, y, health: 3, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.40) spawnSlime(x, y);
+                        else if (rnd() > 0.25) spawnGoblin(x, y);
+                        else if (rnd() > 0.12) rocks.push({ x, y, hp: 8, maxHp: 8, shake: 0, respawn: 0 });
+                        else if (rnd() > 0.05) crystalNodes.push({
+                            x, y, hp: 15, maxHp: 15, shake: 0, respawn: 0,
+                        });
+                    }
+                }
             }
         }
     }
+    // Add some structures after mob spawning
+    spawnInitialStructures();
+    // After generating world, set up grass pattern once all images load
 }
 
 function respawnPlayer() {
@@ -555,8 +609,8 @@ function spawnSlime(x, y) {
     mobs.push({
         x,
         y,
-        hp: 3,
-        maxHp: 3,
+        hp: 8,
+        maxHp: 8,
         type: "slime",
         dir: "down",
         targetX: x,
@@ -575,8 +629,8 @@ function spawnGoblin(x, y) {
     mobs.push({
         x,
         y,
-        hp: 5,
-        maxHp: 5,
+        hp: 12,
+        maxHp: 12,
         type: "goblin",
         dir: "down",
         targetX: x,
@@ -633,7 +687,7 @@ function gainXP(amount) {
     while (player.xp >= player.xpToNext) {
         player.xp -= player.xpToNext;
         player.level++;
-        player.xpToNext = player.level * 100;
+        player.xpToNext = player.level * 80;
         player.maxHp += 10;
         player.hp = Math.min(player.hp + 10, player.maxHp);
         player.baseSpeed += 5;
@@ -1075,9 +1129,9 @@ function drawShopUI() {
         drawButton(155, 221, 290, 38, "CRAFT ARROWS (5 Wood → 15 Arrows)", "#5d4037");
         const axeNames = ["Upgrade Axe Lv1 ($200)","Upgrade Axe Lv2 ($400)","Upgrade Axe Lv3 ($700)","AXE MAXED ✓"];
         drawButton(155, 269, 290, 38, axeNames[player.axeLevel], player.axeLevel >= 3 ? "#2e7d32" : "#e65100");
-        const hpLabel = player.hpUpgrades >= 5 ? "MAX HP MAXED ✓" : "Max HP +30 ($250) [" + player.hpUpgrades + "/5]";
+        const hpLabel = player.hpUpgrades >= 5 ? "MAX HP MAXED ✓" : "Max HP +50 ($150) [" + player.hpUpgrades + "/5]";
         drawButton(155, 317, 290, 38, hpLabel, player.hpUpgrades >= 5 ? "#2e7d32" : "#c62828");
-        const spdLabel = player.speedUpgrades >= 5 ? "SPEED MAXED ✓" : "Speed +20 ($200) [" + player.speedUpgrades + "/5]";
+        const spdLabel = player.speedUpgrades >= 5 ? "SPEED MAXED ✓" : "Speed +50 ($300) [" + player.speedUpgrades + "/5]";
         drawButton(155, 365, 290, 38, spdLabel, player.speedUpgrades >= 5 ? "#2e7d32" : "#0277bd");
     } else if (shopTab === "potions") {
         ctx.fillStyle = "#ef9a9a"; ctx.font = "bold 13px Arial";
@@ -1174,15 +1228,41 @@ function animate(currentTime) {
             if (player.invuln > 0) player.invuln -= dt;
             // ── PLAYER KNOCKBACK ──
             if (player.knockback > 0) {
+                // Apply knockback velocity, but also allow directional input
                 let nX = camera.x + player.vx * dt;
                 let nY = camera.y + player.vy * dt;
+                // Combine knockback direction with player input for better control
+                if (mx !== 0 || my !== 0) {
+                    // Player is trying to move - apply input direction
+                    let moveDist = player.baseSpeed * dt;
+                    let inputX = mx * moveDist;
+                    let inputY = my * moveDist;
+                    // Move in input direction if no collision, otherwise keep knockback movement
+                    if (!checkCollision(nX + inputX, camera.y)) nX += inputX;
+                    if (!checkCollision(camera.x, nY + inputY)) nY += inputY;
+                }
                 if (!checkCollision(nX, camera.y)) camera.x = nX;
                 if (!checkCollision(camera.x, nY)) camera.y = nY;
                 player.knockback -= dt;
                 if (player.knockback < 0) player.knockback = 0;
+                // Strong screen flash during knockback
+                screenFlash = Math.max(screenFlash, 0.4);
             } else {
                 player.vx = 0;
                 player.vy = 0;
+                // Player input movement when not knocked back
+                if ((mx !== 0 || my !== 0) && !player.isSwinging) {
+                    let moveDist = player.baseSpeed * dt;
+                    let nX = camera.x + mx * moveDist,
+                        nY = camera.y + my * moveDist;
+                    if (!checkCollision(nX, camera.y)) camera.x = nX;
+                    if (!checkCollision(camera.x, nY)) camera.y = nY;
+                    player.isMoving = true;
+                    player.direction =
+                        mx > 0 ? "right" : mx < 0 ? "left" : my > 0 ? "down" : "up";
+                } else {
+                    player.isMoving = false;
+                }
             }
             if (pendingTeleport) { applyTeleport(pendingTeleport); pendingTeleport = null; }
             if (notifTimer > 0) notifTimer -= dt;
@@ -1287,15 +1367,15 @@ function animate(currentTime) {
                 let isNight = worldTime > 0.25 && worldTime < 0.75;
                 let chaseRange =
                     m.type === "goblin" ? 350 : isNight ? 320 : 250;
-                let chaseSpeed = m.type === "goblin" ? 170 : 120;
-                let wanderSpeed = m.type === "goblin" ? 55 : 40;
+                let chaseSpeed = m.type === "goblin" ? 300 : 250;
+                let wanderSpeed = m.type === "goblin" ? 100 : 80;
                 let distToPlayer = Math.hypot(camera.x - m.x, camera.y - m.y);
                 m.state = distToPlayer < chaseRange ? "CHASE" : "WANDER";
                 let speed =
                     (m.state === "CHASE" ? chaseSpeed : wanderSpeed) * dt;
                 let tx = m.state === "CHASE" ? camera.x : m.targetX;
                 let ty = m.state === "CHASE" ? camera.y : m.targetY;
-                let dmg = m.type === "goblin" ? 15 : 10;
+                let dmg = m.type === "goblin" ? 25 : 20;
                 if (distToPlayer < 40 && player.invuln <= 0) {
                     player.hp -= dmg;
                     player.invuln = 1.0;
@@ -1455,19 +1535,35 @@ function animate(currentTime) {
         ctx.save();
         ctx.translate(-camera.x + 300, -camera.y + 300);
 
+        // Biome floor fill with distance-based gradient
+        const dist = Math.hypot(camera.x, camera.y);
+        let biome = getBiome(camera.x, camera.y);
+        const biomeColors = {
+            grass: "#2e7d32",
+            forest: "#1b5e20",
+            desert: "#bf360c",
+            snow: "#0d47a1",
+        };
+        // Dim the floor color further with distance for atmosphere
+        const floorAlpha = 0.4 * (1 - Math.min(dist / 3000, 1));
+        ctx.fillStyle = `rgba(${hexToRgb(biomeColors[biome])}, ${floorAlpha})`;
+        ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
+
+        // Semi-transparent grid pattern to show biome boundaries
+        ctx.globalAlpha = 0.15;
+        ctx.fillStyle = biomeColors[biome];
+        for (let gx = 0; gx < 5000; gx += 500) {
+            ctx.fillRect(camera.x - 2500 + gx, camera.y - 2500, 500, 5000);
+            ctx.fillRect(camera.x - 2500, camera.y - 2500 + gx, 5000, 500);
+        }
+        ctx.globalAlpha = 1;
+
         if (grassPattern) {
-            const dist = Math.hypot(camera.x, camera.y);
-            let biomeColor = "#2e7d32";
-            if (dist > 800 && dist < 1800) biomeColor = "#bf360c";
-            else if (dist > 1800) biomeColor = "#0d47a1";
-            ctx.fillStyle = biomeColor;
-            ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
-            ctx.globalAlpha = 0.4;
             ctx.fillStyle = grassPattern;
             ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
             ctx.globalAlpha = 1;
         } else {
-            ctx.fillStyle = "#2e7d32";
+            ctx.fillStyle = biomeColors.grass;
             ctx.fillRect(camera.x - 2500, camera.y - 2500, 5000, 5000);
         }
         ctx.drawImage(
@@ -1480,6 +1576,26 @@ function animate(currentTime) {
 
         drawQuestGiver(questGiverPos.x, questGiverPos.y);
 
+        // Draw build preview in world (semi-transparent)
+        if (buildMode && gameState === "GAME") {
+            const wx = (mx - 300) + camera.x;
+            const wy = (my - 300) + camera.y;
+            const cost = BUILD_COSTS[buildPreviewType];
+            const affordable = cost && player.wood >= cost.wood && player.stone >= cost.stone && player.crystals >= cost.crystals;
+            const w = buildPreviewType === "campfire" ? 30 : 40;
+            const h = buildPreviewType === "campfire" ? 30 : 40;
+            ctx.save();
+            ctx.globalAlpha = affordable ? 0.5 : 0.3;
+            ctx.fillStyle = affordable ? (buildPreviewType === "wall" ? "#8d6e63" : buildPreviewType === "stoneWall" ? "#78909c" : "#ff8a65") : "#666";
+            ctx.fillRect(wx - w/2, wy - h/2, w, h);
+            if (affordable) {
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(wx - w/2, wy - h/2, w, h);
+            }
+            ctx.restore();
+        }
+
         let drawList = [];
         trees.forEach((t) => {
             if (t.wood <= 0) {
@@ -1491,6 +1607,7 @@ function animate(currentTime) {
                 }
             }
             if (t.shake > 0) t.shake -= dt * 40;
+            if (t.flash > 0) t.flash -= dt * 8;
             drawList.push({ ...t, type: t.wood > 0 ? "tree" : "stump" });
         });
         bushes.forEach((b) => {
@@ -1531,10 +1648,13 @@ function animate(currentTime) {
         });
         structures.forEach((s) => {
             if (s.hp <= 0) return; // destroyed
+            if (s.shake > 0) s.shake -= dt * 40;
+            if (s.flash > 0) s.flash -= dt * 8;
             drawList.push({ ...s, type: "structure" });
         });
         mobs.forEach((m) => {
             if (m.shake > 0) m.shake -= dt * 40;
+            if (m.flash > 0) m.flash -= dt * 8;
             drawList.push({ ...m, type: m.type === "goblin" ? "goblin" : "slime_mob" });
         });
         for (let id in remotePlayers)
@@ -1545,6 +1665,10 @@ function animate(currentTime) {
         drawList.forEach((obj) => {
             let sX = obj.shake > 0 ? Math.sin(gameFrame * 0.8) * 4 : 0;
             if (obj.type === "tree") {
+                if (obj.flash > 0) {
+                    ctx.fillStyle = `rgba(255,255,255,${obj.flash})`;
+                    ctx.fillRect(obj.x - 60, obj.y - 160, 120, 160);
+                }
                 ctx.drawImage(
                     images.tree,
                     obj.x - 80 + sX,
@@ -1572,6 +1696,10 @@ function animate(currentTime) {
             } else if (obj.type === "crystal_node") {
                 drawCrystalNode(obj.x, obj.y, obj.hp / obj.maxHp, obj.shake);
             } else if (obj.type === "slime_mob") {
+                if (obj.flash > 0) {
+                    ctx.fillStyle = `rgba(255,255,255,${obj.flash})`;
+                    ctx.fillRect(obj.x - 32 + sX, obj.y - 32, 64, 64);
+                }
                 let gW = images.slime.width / 3,
                     gH = images.slime.height / 4;
                 let f = Math.floor(gameFrame / 10) % 3;
@@ -1598,6 +1726,10 @@ function animate(currentTime) {
                     );
                 }
             } else if (obj.type === "goblin") {
+                if (obj.flash > 0) {
+                    ctx.fillStyle = `rgba(255,255,255,${obj.flash})`;
+                    ctx.fillRect(obj.x - 32 + sX, obj.y - 32, 64, 64);
+                }
                 if (images.goblin && goblinReady) {
                     const gW = 32, gH = 32;
                     const fr = Math.floor(gameFrame / 10) % 3;
@@ -1613,6 +1745,10 @@ function animate(currentTime) {
             } else if (obj.type === "structure") {
                 const st = obj.type;
                 let sx = obj.shake > 0 ? Math.sin(gameFrame * 0.8) * 4 : 0;
+                if (obj.flash > 0) {
+                    ctx.fillStyle = `rgba(255,255,255,${obj.flash})`;
+                    ctx.fillRect(obj.x - obj.w / 2 + sx, obj.y - obj.h / 2, obj.w, obj.h);
+                }
                 ctx.fillStyle =
                     st === "stoneWall" ? "#78909c" :
                     st === "campfire" ? "#ff8a65" : "#8d6e63";
@@ -2129,7 +2265,9 @@ window.addEventListener("keydown", (e) => {
         if (inventory[selectedSlot].id === "axe") {
             player.isSwinging = true;
             player.swingTimer = 10;
-            const swingRange = 110 + player.axeLevel * 20;
+            const swingRange = 150 + player.axeLevel * 30;
+            const axeRange = 130 + player.axeLevel * 30;
+            const axeDmg  = 3  + player.axeLevel * 2;
             trees.forEach((t) => {
                 if (
                     t.wood > 0 &&
@@ -2137,11 +2275,15 @@ window.addEventListener("keydown", (e) => {
                 ) {
                     t.wood--;
                     t.shake = 10;
+                    t.flash = 1;
                     spawnParticles(t.x, t.y - 60, "#8d6e63", 6);
                     if (t.wood <= 0) {
                         player.wood += 5;
                         player.totalWood += 5;
                         gainXP(3);
+                        showNotif("Tree chopped!", "#8d6e63", 2);
+                        spawnParticles(t.x, t.y, "#8d6e63", 10);
+                        t.shake = 0;
                     }
                 }
             });
@@ -2160,11 +2302,11 @@ window.addEventListener("keydown", (e) => {
                     }
                 }
             });
-            const axeRange = 100 + player.axeLevel * 20;
-            const axeDmg  = 1  + player.axeLevel;
+            const mobAxeRange = 100 + player.axeLevel * 20;
+            const mobAxeDmg = 1 + player.axeLevel;
             mobs.forEach((m, idx) => {
-                if (Math.hypot(camera.x - m.x, camera.y - m.y) < axeRange) {
-                    m.hp -= axeDmg;
+                if (Math.hypot(camera.x - m.x, camera.y - m.y) < mobAxeRange) {
+                    m.hp -= mobAxeDmg;
                     m.shake = 10;
                     if (m.hp <= 0) {
                         if (m.type === "goblin") {
@@ -2177,12 +2319,22 @@ window.addEventListener("keydown", (e) => {
                             let sAmt = 6 + Math.floor(Math.random() * 6);
                             player.gel += sAmt; player.totalGel += sAmt;
                             player.stone += 4; player.totalStone += 4;
+                            // Rare building material drop (slime essence)
+                            if (Math.random() < 0.20) {
+                                player.buildMaterials = (player.buildMaterials || 0) + 1;
+                                showNotif("Rare building material dropped!", "#ffd54f", 3);
+                            }
                             spawnParticles(m.x, m.y, "#4dd0e1", 16);
                             gainXP(100);
                             showNotif("Slime King defeated! +Gel +Stone", "#4dd0e1", 4);
                         } else if (m.type === "goblin_king") {
                             player.stone += 8; player.totalStone += 8;
                             player.crystals += 3; player.totalCrystals += 3;
+                            // Rare building material drop (stone crystal)
+                            if (Math.random() < 0.15) {
+                                player.buildMaterials = (player.buildMaterials || 0) + 1;
+                                showNotif("Rare building material dropped!", "#ffd54f", 3);
+                            }
                             spawnParticles(m.x, m.y, "#4caf50", 16);
                             gainXP(120);
                             showNotif("Goblin King defeated! +Stone +Crystals", "#4caf50", 4);
@@ -2192,6 +2344,7 @@ window.addEventListener("keydown", (e) => {
                             spawnParticles(m.x, m.y, "#4dd0e1", 8);
                             gainXP(20);
                         }
+                        m.flash = 1;
                         player.kills++;
                         mobs.splice(idx, 1);
                         QUESTS.forEach(q => { if (!completedQuests.includes(q.id) && q.check(player) && notifTimer <= 0) showNotif(q.name, "#ce93d8", 4); });
@@ -2199,6 +2352,7 @@ window.addEventListener("keydown", (e) => {
                         let hitColor =
                             m.type === "goblin" ? "#4caf50" : "#4dd0e1";
                         spawnParticles(m.x, m.y - 20, hitColor, 4);
+                        m.flash = 1;
                     }
                 }
             });
@@ -2245,6 +2399,7 @@ window.addEventListener("keydown", (e) => {
                 ) {
                     s.hp--;
                     s.shake = 10;
+                    s.flash = 1;
                     spawnParticles(
                         s.x + s.w / 2,
                         s.y + s.h / 2,
@@ -2299,8 +2454,11 @@ window.addEventListener("beforeunload", () => {
 
 canvas.addEventListener("mousedown", (e) => {
     const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left,
-        my = e.clientY - rect.top;
+    // Scale mouse position from CSS pixels to the game's 600x600 logical space
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX,
+        my = (e.clientY - rect.top) * scaleY;
 
     if (showQuestGiver) {
         const vis = QUESTS.slice(questPage * 4, questPage * 4 + 4);
@@ -2423,10 +2581,21 @@ canvas.addEventListener("mousedown", (e) => {
         return;
     }
 
-    // ── BUILD PLACEMENT ───────────────────────────────────────────────────────
+    // ── BUILD PLACEMENT & TYPE CYCLING ───────────────────────────────────────────────────────
     if (buildMode && gameState === "GAME") {
         const wx = camera.x + (mx - 300);
         const wy = camera.y + (my - 300);
+
+        // Cycle build type with right-click (mouse button 2) or scroll wheel middle
+        if (e.button === 2) {
+            e.preventDefault();
+            const buildTypes = ["wall", "stoneWall", "campfire"];
+            const curIdx = buildTypes.indexOf(buildPreviewType);
+            buildPreviewType = buildTypes[(curIdx + 1) % buildTypes.length];
+            showNotif("Building: " + buildPreviewType, "#4caf50", 2);
+            return;
+        }
+
         const cost = BUILD_COSTS[buildPreviewType];
         if (
             cost &&
