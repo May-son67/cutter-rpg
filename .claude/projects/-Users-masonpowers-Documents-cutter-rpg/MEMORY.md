@@ -1,0 +1,1 @@
+- [project-overview](project-overview.md) — cutter-rpg fully polished with localStorage persistence on servers/worlds, render.yaml, pause menu, death/respawn flow, and goblin rendering bug fix.
